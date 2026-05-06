@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CS2 Catalog</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
+
 <body>
   <div class="bg-glow glow-a"></div>
   <div class="bg-glow glow-b"></div>
@@ -13,8 +15,8 @@
   <main class="shell">
     <header class="hero">
       <div>
-        <p class="eyebrow">Counter-Strike 2 Market Catalog</p>
-        <h1>CS2 Catalog</h1>
+        <p class="eyebrow">Counter-Strike 2</p>
+        <h1>Item Catalog</h1>
         <p class="subtitle">
           Browse Skins, Cases, Stickers, Agents, Keys, Graffiti, Music Kits, And More With Live Steam Market Prices.
         </p>
@@ -38,7 +40,9 @@
     <section class="controls">
       <label class="search-wrap" aria-label="Search Catalog">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10.5 4a6.5 6.5 0 1 0 4.07 11.57l4.43 4.43 1.4-1.42-4.42-4.42A6.5 6.5 0 0 0 10.5 4Zm0 2a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z"></path>
+          <path
+            d="M10.5 4a6.5 6.5 0 1 0 4.07 11.57l4.43 4.43 1.4-1.42-4.42-4.42A6.5 6.5 0 0 0 10.5 4Zm0 2a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z">
+          </path>
         </svg>
         <input id="search" type="search" placeholder="Search By Name..." autocomplete="off" />
       </label>
@@ -278,14 +282,14 @@
         try {
           const parsed = JSON.parse(cached);
           if (Date.now() - parsed.at < ttlMs) return parsed.data;
-        } catch {}
+        } catch { }
       }
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error(`failed to load ${url}`);
       const data = await res.json();
       try {
         localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), data }));
-      } catch {}
+      } catch { }
       return data;
     }
 
@@ -905,4 +909,5 @@
     loadCatalog();
   </script>
 </body>
+
 </html>
