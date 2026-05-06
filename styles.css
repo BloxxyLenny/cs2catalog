@@ -135,6 +135,7 @@ h1 {
   font: inherit;
 }
 .search-wrap input::placeholder { color: #81889d; }
+.category-wrap { margin-top: 14px; }
 .controls-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

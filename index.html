@@ -42,6 +42,9 @@
         </svg>
         <input id="search" type="search" placeholder="Search By Name..." autocomplete="off" />
       </label>
+      <div class="category-wrap">
+        <div id="categoryBar" class="chips" aria-label="Categories"></div>
+      </div>
     </section>
 
     <section class="results-head">
@@ -133,6 +136,7 @@
     const state = {
       items: [],
       categories: [],
+      filter: 'all',
       query: '',
       priceCache: new Map(),
       pendingPriceRequests: new Map(),
@@ -150,6 +154,7 @@
     const els = {
       grid: document.getElementById('grid'),
       search: document.getElementById('search'),
+      categoryBar: document.getElementById('categoryBar'),
       resultsTitle: document.getElementById('resultsTitle'),
       resultsMeta: document.getElementById('resultsMeta'),
       statItems: document.getElementById('stat-items'),
@@ -502,6 +507,7 @@
     }
 
     function isMatch(item, query) {
+      if (state.filter !== 'all' && item.categoryKey !== state.filter) return false;
       if (!query) return true;
       return item.searchText.includes(query);
     }
@@ -516,11 +522,35 @@
       els.statPrices.textContent = state.priceCount.toLocaleString();
     }
 
+    function renderCategories() {
+      const chips = [{ key: 'all', count: state.items.length, label: 'All' }, ...state.categories];
+      els.categoryBar.innerHTML = chips.map(cat => `
+        <button class="chip ${state.filter === cat.key ? 'active' : ''}" data-category="${escapeHtml(cat.key)}">
+          ${escapeHtml(cat.label)} <span>${cat.count}</span>
+        </button>
+      `).join('');
+
+      els.categoryBar.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.filter = btn.dataset.category || 'all';
+          resetListView();
+          render();
+        });
+      });
+    }
+
     function renderCard(item, index) {
       const accent = item.rarity?.color || 'var(--line)';
-      const badge = item.kind === 'skin'
-        ? variantLabel(item.variants.find(v => !v.stattrak && !v.souvenir) || item.variants[0] || {})
+      const selectedVariant = item.kind === 'skin'
+        ? (item.variants.find(v => !v.stattrak && !v.souvenir) || item.variants[0] || null)
+        : null;
+      const badgeText = item.kind === 'skin'
+        ? (selectedVariant?.wear || variantLabel(selectedVariant || {}))
         : (item.raw?.type || item.kind);
+      const badgeTitle = selectedVariant?.wear
+        ? `The condition of the item shown in the icon is ${selectedVariant.wear}`
+        : '';
+      const badgeTitleAttr = badgeTitle ? ` title="${escapeHtml(badgeTitle)}"` : '';
 
       const description = item.kind === 'skin'
         ? (item.description || '')
@@ -532,7 +562,7 @@
             <img data-src="${escapeHtml(item.image || '')}" alt="${escapeHtml(item.title)}" loading="lazy" />
             <div class="card-topline">
               <span class="mini-pill">${escapeHtml(item.category || 'Item')}</span>
-              <span class="mini-pill muted">${escapeHtml(badge)}</span>
+              <span class="mini-pill muted"${badgeTitleAttr}>${escapeHtml(badgeText)}</span>
             </div>
           </div>
           <div class="card-body">
@@ -579,14 +609,15 @@
       state.visibleItems = visible;
       state.renderedCount = Math.min(state.limit, visible.length);
 
-      els.resultsTitle.textContent = query ? 'Search Results' : 'All Items';
-      els.resultsMeta.textContent = `${state.renderedCount.toLocaleString()} of ${visible.length.toLocaleString()} items shown`;
+      els.resultsTitle.textContent = query ? 'Search Results' : (state.filter === 'all' ? 'All Items' : formatCategoryLabel(state.filter));
+      els.resultsMeta.textContent = `${state.renderedCount.toLocaleString()} Of ${visible.length.toLocaleString()} Items Shown`;
 
       const shown = visible.slice(0, state.limit);
       els.grid.innerHTML = shown.map(renderCard).join('') || '<div class="empty">No Items Matched That Search. Tragic, Honestly.</div>';
       observeImages();
       bindCardClicks(shown);
       updateStats();
+      renderCategories();
     }
 
     function formatFloat(value) {
