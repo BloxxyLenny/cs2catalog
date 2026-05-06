@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CS2 Catalog</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-glow glow-a"></div>
+  <div class="bg-glow glow-b"></div>
+
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Counter-Strike 2 Market Catalog</p>
+        <h1>CS2 Catalog</h1>
+        <p class="subtitle">
+          Browse Skins, Cases, Stickers, Agents, Keys, Graffiti, Music Kits, And More With Live Steam Market Prices.
+        </p>
+      </div>
+      <div class="hero-stats">
+        <div class="stat">
+          <span id="stat-items">0</span>
+          <small>Items Loaded</small>
+        </div>
+        <div class="stat">
+          <span id="stat-categories">0</span>
+          <small>Categories</small>
+        </div>
+        <div class="stat">
+          <span id="stat-prices">0</span>
+          <small>Prices Fetched</small>
+        </div>
+      </div>
+    </header>
+
+    <section class="controls">
+      <label class="search-wrap" aria-label="Search Catalog">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10.5 4a6.5 6.5 0 1 0 4.07 11.57l4.43 4.43 1.4-1.42-4.42-4.42A6.5 6.5 0 0 0 10.5 4Zm0 2a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z"></path>
+        </svg>
+        <input id="search" type="search" placeholder="Search By Name..." autocomplete="off" />
+      </label>
+    </section>
+
+    <section class="results-head">
+      <div>
+        <h2 id="resultsTitle">All Items</h2>
+        <p id="resultsMeta">Loading Catalog...</p>
+      </div>
+    </section>
+
+    <section id="grid" class="grid" aria-live="polite"></section>
+  </main>
+
+  <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <button id="closeModal" class="close-btn" aria-label="Close Details">×</button>
+      <div class="modal-top">
+        <img id="modalImage" alt="" />
+        <div class="modal-head">
+          <p id="modalCategory" class="pill"></p>
+          <h3 id="modalTitle"></h3>
+          <p id="modalMeta" class="modal-meta"></p>
+          <p id="modalDesc" class="modal-desc"></p>
+        </div>
+      </div>
+      <div class="detail-grid">
+        <div class="panel">
+          <h4>Market Price</h4>
+          <div id="priceSummary" class="price-summary"></div>
+        </div>
+        <div class="panel">
+          <h4>Variant Prices</h4>
+          <div id="variantList" class="variant-list"></div>
+        </div>
+      </div>
+      <div id="modalTags" class="tags"></div>
+      <div id="floatRange" class="float-range hidden"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const API_BASE = 'https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en';
+    const PRICE_ENDPOINT = 'https://steamcommunity.com/market/priceoverview/';
+    const PROXY_BUILDERS = [
+      url => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+      url => `https://corsproxy.io/?${encodeURIComponent(url)}`
+    ];
+
+    const WARE_ORDER = ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle-Scarred'];
+    const WARE_SCORE = new Map(WARE_ORDER.map((w, i) => [w, i]));
+    const ITEM_ENDPOINTS = [
+      ['skins', 'skins_not_grouped.json'],
+      ['crates', 'crates.json'],
+      ['sticker', 'stickers.json'],
+      ['sticker_slabs', 'sticker_slabs.json'],
+      ['keychains', 'keychains.json'],
+      ['collectibles', 'collectibles.json'],
+      ['agents', 'agents.json'],
+      ['patches', 'patches.json'],
+      ['graffiti', 'graffiti.json'],
+      ['music_kits', 'music_kits.json'],
+      ['keys', 'keys.json']
+    ];
+
+    const CATEGORY_LABELS = new Map([
+      ['knives', 'Knives'],
+      ['gloves', 'Gloves'],
+      ['snipers', 'Snipers'],
+      ['pistols', 'Pistols'],
+      ['smgs', 'SMGs'],
+      ['rifles', 'Rifles'],
+      ['heavy', 'Heavy'],
+      ['shotguns', 'Shotguns'],
+      ['cases', 'Cases'],
+      ['stickers', 'Stickers'],
+      ['sticker slabs', 'Sticker Slabs'],
+      ['keychains', 'Keychains'],
+      ['collectibles', 'Collectibles'],
+      ['agents', 'Agents'],
+      ['patches', 'Patches'],
+      ['graffiti', 'Graffiti'],
+      ['music kits', 'Music Kits'],
+      ['keys', 'Keys'],
+      ['other', 'Other'],
+      ['skins', 'Skins']
+    ]);
+
+    const state = {
+      items: [],
+      categories: [],
+      query: '',
+      priceCache: new Map(),
+      pendingPriceRequests: new Map(),
+      priceCount: 0,
+      loaded: false,
+      searchDebounce: null,
+      limit: 12,
+      limitStep: 12,
+      renderedCount: 0,
+      activeDetail: null,
+      activeVariantId: null,
+      visibleItems: []
+    };
+
+    const els = {
+      grid: document.getElementById('grid'),
+      search: document.getElementById('search'),
+      resultsTitle: document.getElementById('resultsTitle'),
+      resultsMeta: document.getElementById('resultsMeta'),
+      statItems: document.getElementById('stat-items'),
+      statCategories: document.getElementById('stat-categories'),
+      statPrices: document.getElementById('stat-prices'),
+      modalOverlay: document.getElementById('modalOverlay'),
+      closeModal: document.getElementById('closeModal'),
+      modalImage: document.getElementById('modalImage'),
+      modalCategory: document.getElementById('modalCategory'),
+      modalTitle: document.getElementById('modalTitle'),
+      modalMeta: document.getElementById('modalMeta'),
+      modalDesc: document.getElementById('modalDesc'),
+      priceSummary: document.getElementById('priceSummary'),
+      variantList: document.getElementById('variantList'),
+      modalTags: document.getElementById('modalTags'),
+      floatRange: document.getElementById('floatRange'),
+      toast: document.getElementById('toast')
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function titleCase(text) {
+      return String(text ?? '')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(word => {
+          const lower = word.toLowerCase();
+          if (lower === 'smgs') return 'SMGs';
+          if (lower === 'cs2') return 'CS2';
+          if (lower === 'm4a1-s') return 'M4A1-S';
+          if (lower === 'm4a4') return 'M4A4';
+          if (lower === 'awp') return 'AWP';
+          if (lower === 'ssg') return 'SSG';
+          if (lower === 'pp-bizon') return 'PP-Bizon';
+          return lower.charAt(0).toUpperCase() + lower.slice(1);
+        })
+        .join(' ');
+    }
+
+    function formatCategoryLabel(key) {
+      const normalized = String(key ?? 'other').trim().toLowerCase();
+      return CATEGORY_LABELS.get(normalized) || titleCase(normalized);
+    }
+
+    function cleanDescription(input) {
+      let text = String(input ?? '');
+
+      text = text.replace(/<br\s*\/?>/gi, '\n');
+      text = text.replace(/<\/?(?:i|b|em|strong)>/gi, '');
+      text = text.replace(/<[^>]+>/g, '');
+
+      text = text.replace(/\\r\\n/g, '\n');
+      text = text.replace(/\\n/g, '\n');
+      text = text.replace(/\\t/g, '\t');
+      text = text.replace(/\\"/g, '"');
+      text = text.replace(/\\'/g, "'");
+      text = text.replace(/\\\//g, '/');
+      text = text.replace(/\\\\/g, '\\');
+      text = text.replace(/\\(?![\\nrt"'\/\\])/g, '');
+
+      return text.trim();
+    }
+
+    function normalizeName(name) {
+      return String(name ?? '')
+        .replace(/^StatTrak™\s+/i, '')
+        .replace(/^Souvenir\s+/i, '')
+        .replace(/\s*\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)\s*$/i, '')
+        .trim();
+    }
+
+    function variantLabel(item) {
+      const parts = [];
+      if (item.stattrak) parts.push('StatTrak');
+      if (item.souvenir) parts.push('Souvenir');
+      if (item.wear) parts.push(item.wear);
+      return parts.length ? parts.join(' • ') : 'Standard';
+    }
+
+    function variantRank(item) {
+      const wear = WARE_SCORE.has(item.wear) ? WARE_SCORE.get(item.wear) : 99;
+      const state = item.stattrak ? 1 : item.souvenir ? 2 : 0;
+      return wear * 10 + state;
+    }
+
+    function currencyFormat(value) {
+      return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+    }
+
+    function parsePriceValue(value) {
+      if (value == null) return null;
+      if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+      const cleaned = String(value).replace(/[^0-9,.-]/g, '').trim();
+      if (!cleaned) return null;
+      const normalized = cleaned.includes(',') && cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')
+        ? cleaned.replace(/\./g, '').replace(',', '.')
+        : cleaned.replace(/,/g, '');
+      const parsed = Number.parseFloat(normalized);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    function showToast(message) {
+      els.toast.textContent = message;
+      els.toast.classList.remove('hidden');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => els.toast.classList.add('hidden'), 2200);
+    }
+
+    async function fetchJson(url, cacheKey, ttlMs = 1000 * 60 * 60 * 24) {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (Date.now() - parsed.at < ttlMs) return parsed.data;
+        } catch {}
+      }
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`failed to load ${url}`);
+      const data = await res.json();
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), data }));
+      } catch {}
+      return data;
+    }
+
+    async function fetchMarketPriceOverview(marketHashName) {
+      if (!marketHashName) return null;
+      if (state.priceCache.has(marketHashName)) return state.priceCache.get(marketHashName);
+      if (state.pendingPriceRequests.has(marketHashName)) return state.pendingPriceRequests.get(marketHashName);
+
+      const endpoint = `${PRICE_ENDPOINT}?appid=730&currency=1&market_hash_name=${encodeURIComponent(marketHashName)}`;
+      const request = (async () => {
+        const tryFetch = async (url) => {
+          const response = await fetch(url, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          if (!data || typeof data !== 'object') throw new Error('Invalid JSON');
+          return data;
+        };
+
+        let data = null;
+        try {
+          data = await tryFetch(endpoint);
+        } catch (directError) {
+          for (const buildProxy of PROXY_BUILDERS) {
+            try {
+              data = await tryFetch(buildProxy(endpoint));
+              break;
+            } catch (proxyError) {
+              console.warn('Steam price fetch failed via proxy', marketHashName, proxyError);
+            }
+          }
+          if (!data) console.warn('Steam price fetch failed', marketHashName, directError);
+        }
+
+        state.priceCache.set(marketHashName, data);
+        state.pendingPriceRequests.delete(marketHashName);
+        state.priceCount = state.priceCache.size;
+        updateStats();
+        return data;
+      })();
+
+      state.pendingPriceRequests.set(marketHashName, request);
+      return request;
+    }
+
+    function steamPriceSummary(payload) {
+      if (!payload || payload.success === false) return 'Price Unavailable';
+      const lowest = payload.lowest_price || null;
+      const median = payload.median_price || null;
+      const volume = payload.volume || null;
+      const parts = [];
+      if (lowest) parts.push(`Lowest ${lowest}`);
+      if (median) parts.push(`Median ${median}`);
+      if (volume) parts.push(`Volume ${volume}`);
+      return parts.length ? parts.join(' • ') : 'Price Unavailable';
+    }
+
+    function buildCategories(items) {
+      const map = new Map();
+      for (const item of items) {
+        const key = item.categoryKey || 'other';
+        map.set(key, (map.get(key) || 0) + 1);
+      }
+      return [...map.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([key, count]) => ({ key, count, label: formatCategoryLabel(key) }));
+    }
+
+    function typeKeyForItem(item) {
+      const cat = String(item.rawCategory || item.category || '').toLowerCase();
+      const name = `${item.title || ''} ${item.market_hash_name || ''} ${item.weapon || ''}`.toLowerCase();
+
+      if (item.kind === 'skin') {
+        if (cat.includes('knives') || name.includes('knife') || name.includes('bayonet') || name.includes('karambit') || name.includes('m9')) return 'knives';
+        if (cat.includes('glove') || name.includes('glove')) return 'gloves';
+        if (cat.includes('sniper') || name.includes('awp') || name.includes('ssg') || name.includes('scar') || name.includes('g3sg1') || name.includes('scar-20')) return 'snipers';
+        if (cat.includes('pistol') || name.includes('usp-s') || name.includes('p2000') || name.includes('glock') || name.includes('deagle') || name.includes('dual berettas')) return 'pistols';
+        if (cat.includes('smg') || name.includes('mp9') || name.includes('mac-10') || name.includes('mp7') || name.includes('mp5') || name.includes('p90') || name.includes('bizon') || name.includes('ump-45')) return 'smgs';
+        if (cat.includes('rifle') || name.includes('ak-47') || name.includes('m4a1-s') || name.includes('m4a4') || name.includes('famas') || name.includes('galil') || name.includes('aug') || name.includes('sg 553')) return 'rifles';
+        if (cat.includes('heavy') || name.includes('nova') || name.includes('xm1014') || name.includes('m249') || name.includes('negev') || name.includes('mag-7') || name.includes('sawed-off')) return 'heavy';
+        if (cat.includes('shotgun')) return 'shotguns';
+        return 'skins';
+      }
+
+      const kindMap = new Map([
+        ['cases', 'cases'],
+        ['crates', 'cases'],
+        ['stickers', 'stickers'],
+        ['sticker slabs', 'sticker slabs'],
+        ['keychains', 'keychains'],
+        ['collectibles', 'collectibles'],
+        ['agents', 'agents'],
+        ['patches', 'patches'],
+        ['graffiti', 'graffiti'],
+        ['music kits', 'music kits'],
+        ['keys', 'keys']
+      ]);
+
+      return kindMap.get(item.kind) || cat || item.kind || 'other';
+    }
+
+    function normalizeSkinGroup(skins) {
+      const groups = new Map();
+
+      for (const raw of skins) {
+        const baseName = normalizeName(raw.name || raw.market_hash_name || 'Unknown Skin');
+        const groupId = `${raw.weapon?.id || 'weapon'}:${baseName}`;
+        const wear = raw.wear?.name || null;
+        const category = raw.category?.name || 'Skins';
+
+        const variant = {
+          id: raw.id,
+          name: raw.name,
+          market_hash_name: raw.market_hash_name,
+          image: raw.image,
+          description: cleanDescription(raw.description),
+          rarity: raw.rarity,
+          wear,
+          stattrak: !!raw.stattrak,
+          souvenir: !!raw.souvenir,
+          min_float: raw.min_float,
+          max_float: raw.max_float,
+          pattern: raw.pattern?.name || null,
+          category,
+          weapon: raw.weapon?.name || null,
+          team: raw.team?.name || null,
+          collection: raw.collections?.map(c => c.name).filter(Boolean) || [],
+          crate: raw.crates?.map(c => c.name).filter(Boolean) || [],
+          style: raw.style?.name || null,
+          legacy_model: !!raw.legacy_model
+        };
+
+        if (!groups.has(groupId)) {
+          groups.set(groupId, {
+            id: groupId,
+            kind: 'skin',
+            title: baseName,
+            category: 'Skins',
+            categoryKey: 'skins',
+            weapon: variant.weapon,
+            image: raw.image,
+            description: variant.description,
+            rarity: raw.rarity,
+            variants: [],
+            searchText: '',
+            featureScore: 0,
+            market_hash_name: raw.market_hash_name,
+            rawCategory: category
+          });
+        }
+
+        groups.get(groupId).variants.push(variant);
+      }
+
+      const out = [];
+      for (const group of groups.values()) {
+        group.variants.sort((a, b) => variantRank(a) - variantRank(b));
+        const best = group.variants[0];
+        group.image = best?.image || group.image;
+        group.rarity = best?.rarity || group.rarity;
+        group.market_hash_name = best?.market_hash_name || group.market_hash_name;
+        group.categoryKey = typeKeyForItem(group);
+        group.category = formatCategoryLabel(group.categoryKey);
+        group.searchText = [
+          group.title,
+          group.category,
+          group.weapon,
+          ...group.variants.map(v => [v.market_hash_name, v.wear, v.category, v.weapon, v.pattern, v.style].filter(Boolean).join(' '))
+        ].join(' ').toLowerCase();
+        group.featureScore = 1000 - variantRank(best || {});
+        out.push(group);
+      }
+      return out;
+    }
+
+    function normalizeSimpleList(list, kind, defaultCategory = null) {
+      return list.map((raw) => {
+        const title = raw.name || raw.market_hash_name || 'Unknown Item';
+        const category = raw.category?.name || raw.type || defaultCategory || kind;
+        return {
+          id: raw.id,
+          kind,
+          title,
+          category: formatCategoryLabel(category),
+          categoryKey: String(category || kind).toLowerCase(),
+          rawCategory: raw.category?.name || raw.type || defaultCategory || kind,
+          image: raw.image,
+          description: cleanDescription(raw.description),
+          rarity: raw.rarity,
+          market_hash_name: raw.market_hash_name || title,
+          searchText: [title, raw.market_hash_name, category].filter(Boolean).join(' ').toLowerCase(),
+          featureScore: raw.rarity?.name ? 100 : 0,
+          raw
+        };
+      });
+    }
+
+    function normalizeData(payloads) {
+      const skins = normalizeSkinGroup(payloads.skins || []);
+      const other = [];
+      other.push(...normalizeSimpleList(payloads.crates || [], 'cases', 'Cases'));
+      other.push(...normalizeSimpleList(payloads.sticker || [], 'stickers', 'Stickers'));
+      other.push(...normalizeSimpleList(payloads.sticker_slabs || [], 'sticker slabs', 'Sticker Slabs'));
+      other.push(...normalizeSimpleList(payloads.keychains || [], 'keychains', 'Keychains'));
+      other.push(...normalizeSimpleList(payloads.collectibles || [], 'collectibles', 'Collectibles'));
+      other.push(...normalizeSimpleList(payloads.agents || [], 'agents', 'Agents'));
+      other.push(...normalizeSimpleList(payloads.patches || [], 'patches', 'Patches'));
+      other.push(...normalizeSimpleList(payloads.graffiti || [], 'graffiti', 'Graffiti'));
+      other.push(...normalizeSimpleList(payloads.music_kits || [], 'music kits', 'Music Kits'));
+      other.push(...normalizeSimpleList(payloads.keys || [], 'keys', 'Keys'));
+
+      const all = [...skins, ...other];
+      for (const item of all) {
+        if (!item.categoryKey) item.categoryKey = typeKeyForItem(item);
+        item.category = formatCategoryLabel(item.categoryKey);
+        item.searchText = (item.searchText || `${item.title} ${item.category}`).toLowerCase();
+      }
+
+      return { all, categories: buildCategories(all) };
+    }
+
+    function isMatch(item, query) {
+      if (!query) return true;
+      return item.searchText.includes(query);
+    }
+
+    function sortByDefault(items) {
+      return [...items].sort((a, b) => (b.featureScore || 0) - (a.featureScore || 0) || a.title.localeCompare(b.title));
+    }
+
+    function updateStats() {
+      els.statItems.textContent = state.items.length.toLocaleString();
+      els.statCategories.textContent = state.categories.length.toLocaleString();
+      els.statPrices.textContent = state.priceCount.toLocaleString();
+    }
+
+    function renderCard(item, index) {
+      const accent = item.rarity?.color || 'var(--line)';
+      const badge = item.kind === 'skin'
+        ? variantLabel(item.variants.find(v => !v.stattrak && !v.souvenir) || item.variants[0] || {})
+        : (item.raw?.type || item.kind);
+
+      const description = item.kind === 'skin'
+        ? (item.description || '')
+        : (item.description || item.raw?.description || '');
+
+      return `
+        <article class="card" data-id="${escapeHtml(item.id)}" data-index="${index}" style="--accent:${escapeHtml(accent)}">
+          <div class="card-art">
+            <img data-src="${escapeHtml(item.image || '')}" alt="${escapeHtml(item.title)}" loading="lazy" />
+            <div class="card-topline">
+              <span class="mini-pill">${escapeHtml(item.category || 'Item')}</span>
+              <span class="mini-pill muted">${escapeHtml(badge)}</span>
+            </div>
+          </div>
+          <div class="card-body">
+            <h3>${escapeHtml(item.title)}</h3>
+            <p>${escapeHtml(description || 'Click To Inspect Prices And Details.')}</p>
+            <div class="card-action">View Details</div>
+          </div>
+        </article>
+      `;
+    }
+
+    function observeImages() {
+      const imgs = document.querySelectorAll('img[data-src]');
+      const io = new IntersectionObserver((entries, observer) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const img = entry.target;
+          img.src = img.dataset.src || '';
+          observer.unobserve(img);
+        }
+      }, { rootMargin: '160px' });
+
+      imgs.forEach(img => io.observe(img));
+    }
+
+    function bindCardClicks(visible) {
+      const map = new Map(visible.map(item => [String(item.id), item]));
+      els.grid.querySelectorAll('.card').forEach(card => {
+        card.addEventListener('click', () => {
+          const item = map.get(String(card.dataset.id));
+          if (!item) return;
+          card.classList.add('is-opening');
+          window.setTimeout(() => {
+            openModal(item);
+            card.classList.remove('is-opening');
+          }, 120);
+        });
+      });
+    }
+
+    function render() {
+      const query = state.query.trim().toLowerCase();
+      const visible = sortByDefault(state.items.filter(item => isMatch(item, query)));
+      state.visibleItems = visible;
+      state.renderedCount = Math.min(state.limit, visible.length);
+
+      els.resultsTitle.textContent = query ? 'Search Results' : 'All Items';
+      els.resultsMeta.textContent = `${state.renderedCount.toLocaleString()} of ${visible.length.toLocaleString()} items shown`;
+
+      const shown = visible.slice(0, state.limit);
+      els.grid.innerHTML = shown.map(renderCard).join('') || '<div class="empty">No Items Matched That Search. Tragic, Honestly.</div>';
+      observeImages();
+      bindCardClicks(shown);
+      updateStats();
+    }
+
+    function formatFloat(value) {
+      if (value == null || !Number.isFinite(Number(value))) return null;
+      return Number(value).toFixed(3).replace(/\.?0+$/, '');
+    }
+
+    function floatRangeMarkup(item) {
+      if (item.kind !== 'skin') return '';
+      const source = item.variants.find(v => v.min_float != null || v.max_float != null);
+      if (!source) return '';
+      const min = Number(source.min_float);
+      const max = Number(source.max_float);
+      if (!Number.isFinite(min) && !Number.isFinite(max)) return '';
+      const left = Number.isFinite(min) ? Math.max(0, Math.min(100, min * 100)) : 0;
+      const rightValue = Number.isFinite(max) ? Math.max(0, Math.min(100, max * 100)) : 100;
+      const width = Math.max(2, rightValue - left);
+      const rangeText = `${formatFloat(min) ?? '0.000'} - ${formatFloat(max) ?? '1.000'}`;
+
+      return `
+        <div class="float-card">
+          <div class="float-card-top">
+            <strong>Float Range</strong>
+            <span>${escapeHtml(rangeText)}</span>
+          </div>
+          <div class="float-bar" aria-hidden="true">
+            <div class="float-track"></div>
+            <div class="float-fill" style="left:${left}%; width:${width}%"></div>
+            <span class="float-marker min" style="left:${left}%"></span>
+            <span class="float-marker max" style="left:${rightValue}%"></span>
+          </div>
+          <div class="float-scale">
+            <span>0.00</span>
+            <span>0.50</span>
+            <span>1.00</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function priceRowMarkup(id, variant, priceText, subText, loading = false) {
+      return `
+        <div class="variant-row ${loading ? 'loading' : ''}" data-variant-id="${escapeHtml(id)}">
+          <button type="button" class="variant-select" data-select-variant="${escapeHtml(id)}">
+            <div>
+              <strong>${escapeHtml(variantLabel(variant))}</strong>
+              <small>${escapeHtml(variant.market_hash_name || '')}</small>
+              <small class="variant-sub">${escapeHtml(subText || 'Fetching Price...')}</small>
+            </div>
+          </button>
+          <span class="variant-value">${escapeHtml(priceText || 'Loading...')}</span>
+        </div>
+      `;
+    }
+
+    function setVariantRowPrice(variantId, payload) {
+      const row = els.variantList.querySelector(`[data-variant-id="${CSS.escape(String(variantId))}"]`);
+      if (!row) return;
+
+      const value = row.querySelector('.variant-value');
+      const sub = row.querySelector('.variant-sub');
+
+      if (!payload || payload.success === false) {
+        if (value) value.textContent = 'Price Unavailable';
+        if (sub) sub.textContent = 'Steam Price Overview Returned No Data';
+        return;
+      }
+
+      if (value) value.textContent = payload.lowest_price || 'Price Unavailable';
+      if (sub) {
+        const parts = [];
+        if (payload.median_price) parts.push(`Median ${payload.median_price}`);
+        if (payload.volume) parts.push(`Volume ${payload.volume}`);
+        sub.textContent = parts.length ? parts.join(' • ') : 'Price Overview Loaded';
+      }
+    }
+
+    function updateSelectedVariant(item, variant) {
+      state.activeVariantId = variant.id;
+      els.modalImage.src = variant.image || item.image || '';
+      els.modalImage.alt = variant.name || item.title;
+
+      const selectedRow = els.variantList.querySelectorAll('.variant-row');
+      selectedRow.forEach(row => row.classList.remove('active'));
+      const row = els.variantList.querySelector(`[data-variant-id="${CSS.escape(String(variant.id))}"]`);
+      if (row) row.classList.add('active');
+
+      const metaParts = [item.weapon || 'Skin'];
+      if (variant.wear) metaParts.push(variant.wear);
+      if (variant.stattrak) metaParts.push('StatTrak');
+      if (variant.souvenir) metaParts.push('Souvenir');
+      els.modalMeta.textContent = metaParts.join(' • ');
+    }
+
+    async function populateVariantPrices(item) {
+      if (item.kind === 'skin') {
+        const variants = [...item.variants].sort((a, b) => variantRank(a) - variantRank(b));
+        if (!variants.length) {
+          els.priceSummary.innerHTML = '<div class="small-muted">No Market Variants Found.</div>';
+          els.variantList.innerHTML = '<div class="small-muted">This Skin Has No Variants To Display.</div>';
+          return;
+        }
+
+        const defaultVariant = variants.find(v => !v.stattrak && !v.souvenir) || variants[0];
+        els.priceSummary.innerHTML = '<div class="skeleton">Loading Variant Prices...</div>';
+        els.variantList.innerHTML = variants.map(v => {
+          const initialPrice = 'Loading...';
+          const initialSub = 'Fetching Price Overview...';
+          return priceRowMarkup(v.id, v, initialPrice, initialSub, true);
+        }).join('');
+
+        els.variantList.querySelectorAll('[data-select-variant]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const variant = variants.find(v => String(v.id) === String(btn.dataset.selectVariant));
+            if (variant) updateSelectedVariant(item, variant);
+          });
+        });
+
+        updateSelectedVariant(item, defaultVariant);
+
+        const results = await Promise.allSettled(variants.map(async variant => {
+          const payload = await fetchMarketPriceOverview(variant.market_hash_name);
+          setVariantRowPrice(variant.id, payload);
+          return { variant, payload };
+        }));
+
+        const selectedResult = results
+          .filter(r => r.status === 'fulfilled')
+          .map(r => r.value)
+          .find(({ variant }) => String(variant.id) === String(state.activeVariantId))
+          || results.filter(r => r.status === 'fulfilled').map(r => r.value)[0]
+          || null;
+
+        if (selectedResult) {
+          const { variant, payload } = selectedResult;
+          const summary = payload && payload.success !== false
+            ? `
+              <div class="big-price">${payload.lowest_price || 'Price Unavailable'}</div>
+              <div class="small-muted">${escapeHtml(variant.market_hash_name || '')}</div>
+              <div class="small-muted">${escapeHtml(steamPriceSummary(payload))}</div>
+            `
+            : '<div class="small-muted">Price Unavailable</div>';
+          els.priceSummary.innerHTML = summary;
+        } else {
+          els.priceSummary.innerHTML = '<div class="small-muted">Price Unavailable</div>';
+        }
+      } else {
+        const name = item.market_hash_name || item.title;
+        els.variantList.innerHTML = `
+          <div class="variant-row" data-variant-id="${escapeHtml(item.id)}">
+            <button type="button" class="variant-select">
+              <div>
+                <strong>${escapeHtml(titleCase(item.kind))}</strong>
+                <small>${escapeHtml(name || '')}</small>
+                <small class="variant-sub">Fetching Price Overview...</small>
+              </div>
+            </button>
+            <span class="variant-value">Loading...</span>
+          </div>
+        `;
+
+        const payload = await fetchMarketPriceOverview(name);
+        const price = payload && payload.success !== false ? payload.lowest_price : null;
+        els.priceSummary.innerHTML = `
+          <div class="big-price">${escapeHtml(price || 'Price Unavailable')}</div>
+          <div class="small-muted">${escapeHtml(name || '')}</div>
+          <div class="small-muted">${escapeHtml(steamPriceSummary(payload))}</div>
+        `;
+
+        const row = els.variantList.querySelector(`[data-variant-id="${CSS.escape(String(item.id))}"]`);
+        if (row) {
+          const value = row.querySelector('.variant-value');
+          const sub = row.querySelector('.variant-sub');
+          if (value) value.textContent = price || 'Price Unavailable';
+          if (sub) sub.textContent = steamPriceSummary(payload);
+        }
+      }
+    }
+
+    function openModal(item) {
+      state.activeDetail = item;
+      state.activeVariantId = null;
+      els.modalTitle.textContent = item.title;
+      els.modalCategory.textContent = item.category || 'Item';
+      els.modalMeta.textContent = item.kind === 'skin'
+        ? `${item.weapon || 'Skin'} • ${item.variants.length} Variant${item.variants.length === 1 ? '' : 's'}`
+        : `${titleCase(item.kind)} • ${item.market_hash_name || item.title}`;
+      els.modalDesc.textContent = item.kind === 'skin'
+        ? (item.description || 'No description available.')
+        : (item.description || item.raw?.description || 'No description available.');
+      els.modalImage.src = item.image || '';
+      els.modalImage.alt = item.title;
+      els.modalTags.innerHTML = [
+        item.rarity?.name,
+        item.kind === 'skin' ? (item.weapon || item.category) : null,
+        item.kind === 'skin' ? item.variants[0]?.style : item.raw?.type,
+        item.kind === 'skin' && item.variants[0]?.collection?.[0] ? item.variants[0].collection[0] : null
+      ].filter(Boolean).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('');
+
+      els.floatRange.innerHTML = floatRangeMarkup(item);
+      els.floatRange.classList.toggle('hidden', !els.floatRange.innerHTML);
+
+      els.priceSummary.innerHTML = '<div class="skeleton">Loading Market Prices...</div>';
+      els.variantList.innerHTML = '<div class="skeleton">Fetching Variant Prices...</div>';
+      els.modalOverlay.classList.remove('hidden');
+      document.body.classList.add('modal-open');
+
+      populateVariantPrices(item);
+    }
+
+    function closeModal() {
+      els.modalOverlay.classList.add('hidden');
+      document.body.classList.remove('modal-open');
+      state.activeDetail = null;
+      state.activeVariantId = null;
+    }
+
+    function resetListView() {
+      state.limit = 12;
+    }
+
+    async function loadCatalog(force = false) {
+      try {
+        if (!force && state.loaded && state.items.length) {
+          render();
+          return;
+        }
+
+        els.resultsMeta.textContent = 'Loading Catalog...';
+        const payloads = {};
+        await Promise.all(ITEM_ENDPOINTS.map(async ([key, file]) => {
+          const cacheKey = `cs2catalog:${key}`;
+          payloads[key] = await fetchJson(`${API_BASE}/${file}`, cacheKey);
+        }));
+
+        const normalized = normalizeData(payloads);
+        state.items = normalized.all;
+        state.categories = normalized.categories;
+        state.loaded = true;
+        resetListView();
+        render();
+        showToast('Catalog Loaded');
+      } catch (err) {
+        console.error(err);
+        els.grid.innerHTML = '<div class="empty">Could Not Load The Catalog. The Internet Has Chosen Violence Again.</div>';
+        els.resultsMeta.textContent = 'Load Failed';
+      }
+      updateStats();
+    }
+
+    function maybeLoadMore() {
+      if (!state.visibleItems.length) return;
+      if (state.renderedCount >= state.visibleItems.length) return;
+      const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 640;
+      if (!nearBottom) return;
+      const previous = state.renderedCount;
+      state.limit += state.limitStep;
+      render();
+      if (state.renderedCount > previous) {
+        showToast(`Loaded ${state.renderedCount.toLocaleString()} Items`);
+      }
+    }
+
+    els.search.addEventListener('input', () => {
+      clearTimeout(state.searchDebounce);
+      state.searchDebounce = setTimeout(() => {
+        state.query = els.search.value;
+        resetListView();
+        render();
+      }, 90);
+    });
+
+    els.closeModal.addEventListener('click', closeModal);
+    els.modalOverlay.addEventListener('click', (e) => {
+      if (e.target === els.modalOverlay) closeModal();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeModal();
+    });
+    window.addEventListener('scroll', () => {
+      maybeLoadMore();
+    }, { passive: true });
+
+    updateStats();
+    loadCatalog();
+  </script>
+</body>
+</html>
